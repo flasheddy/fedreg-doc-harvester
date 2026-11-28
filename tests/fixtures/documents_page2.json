@@ -1,0 +1,87 @@
+{
+  "description": "Documents published from 11/20/2026 to 11/20/2026",
+  "count": 111,
+  "total_pages": 37,
+  "results": [
+    {
+      "document_number": "2026-23622",
+      "publication_date": "2026-11-20",
+      "type": "Notice",
+      "title": "Notice of Extension of the Deadline for Determining the Adequacy of the Antidumping and Countervailing Duty Petitions: Certain Shopping Carts and Parts Thereof From the People's Republic of China",
+      "abstract": null,
+      "action": null,
+      "agencies": [
+        {
+          "raw_name": "DEPARTMENT OF COMMERCE",
+          "name": "Commerce Department",
+          "id": 54,
+          "url": "https://www.federalregister.gov/agencies/commerce-department",
+          "json_url": "https://www.federalregister.gov/api/v1/agencies/54",
+          "parent_id": null,
+          "slug": "commerce-department"
+        },
+        {
+          "raw_name": "International Trade Administration",
+          "name": "International Trade Administration",
+          "id": 261,
+          "url": "https://www.federalregister.gov/agencies/international-trade-administration",
+          "json_url": "https://www.federalregister.gov/api/v1/agencies/261",
+          "parent_id": 54,
+          "slug": "international-trade-administration"
+        }
+      ],
+      "docket_ids": [
+        "A-570-247, C-570-248"
+      ],
+      "regulation_id_numbers": [],
+      "citation": "91 FR 75285",
+      "start_page": 75285,
+      "end_page": 75286,
+      "page_length": 2,
+      "effective_on": null,
+      "comments_close_on": null,
+      "html_url": "https://www.federalregister.gov/documents/2026/11/20/2026-23622/notice-of-extension-of-the-deadline-for-determining-the-adequacy-of-the-antidumping-and",
+      "pdf_url": "https://www.govinfo.gov/content/pkg/FR-2026-11-20/pdf/2026-23622.pdf"
+    },
+    {
+      "document_number": "2026-23623",
+      "publication_date": "2026-11-20",
+      "type": "Notice",
+      "title": "Certain Carbon and Alloy Steel Cut-to-Length Plate From France: Final Results of Antidumping Duty Administrative Review; 2024-2025",
+      "abstract": "The U.S. Department of Commerce (Commerce) determines that certain carbon and alloy steel cut-to-length plate (CTL plate) from France was not sold in the United States at less than normal value during the period of review (POR) May 1, 2024, through April 30, 2025.",
+      "action": null,
+      "agencies": [
+        {
+          "raw_name": "DEPARTMENT OF COMMERCE",
+          "name": "Commerce Department",
+          "id": 54,
+          "url": "https://www.federalregister.gov/agencies/commerce-department",
+          "json_url": "https://www.federalregister.gov/api/v1/agencies/54",
+          "parent_id": null,
+          "slug": "commerce-department"
+        },
+        {
+          "raw_name": "International Trade Administration",
+          "name": "International Trade Administration",
+          "id": 261,
+          "url": "https://www.federalregister.gov/agencies/international-trade-administration",
+          "json_url": "https://www.federalregister.gov/api/v1/agencies/261",
+          "parent_id": 54,
+          "slug": "international-trade-administration"
+        }
+      ],
+      "docket_ids": [
+        "A-427-828"
+      ],
+      "regulation_id_numbers": [],
+      "citation": "91 FR 75291",
+      "start_page": 75291,
+      "end_page": 75292,
+      "page_length": 2,
+      "effective_on": null,
+      "comments_close_on": null,
+      "html_url": "https://www.federalregister.gov/documents/2026/11/20/2026-23623/certain-carbon-and-alloy-steel-cut-to-length-plate-from-france-final-results-of-antidumping-duty",
+      "pdf_url": "https://www.govinfo.gov/content/pkg/FR-2026-11-20/pdf/2026-23623.pdf"
+    }
+  ]
+}

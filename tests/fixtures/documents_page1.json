@@ -1,0 +1,113 @@
+{
+  "description": "Documents published from 11/20/2026 to 11/20/2026",
+  "count": 111,
+  "total_pages": 37,
+  "next_page_url": "https://www.federalregister.gov/api/v1/documents?conditions%5Bpublication_date%5D%5Bgte%5D=2026-11-20&conditions%5Bpublication_date%5D%5Blte%5D=2026-11-20&fields%5B%5D=document_number&fields%5B%5D=publication_date&fields%5B%5D=type&fields%5B%5D=title&fields%5B%5D=abstract&fields%5B%5D=action&fields%5B%5D=agencies&fields%5B%5D=docket_ids&fields%5B%5D=regulation_id_numbers&fields%5B%5D=citation&fields%5B%5D=start_page&fields%5B%5D=end_page&fields%5B%5D=page_length&fields%5B%5D=effective_on&fields%5B%5D=comments_close_on&fields%5B%5D=html_url&fields%5B%5D=pdf_url&format=json&order=oldest&page=2&per_page=3&search_after_cursor=WzE3OTUxMzI4MDAwMDAsIjIwMjYtMjM2MjEiXQ",
+  "results": [
+    {
+      "document_number": "2026-23619",
+      "publication_date": "2026-11-20",
+      "type": "Notice",
+      "title": "Notice of Receipt of Complaint; Solicitation of Comments Relating to the Public Interest",
+      "abstract": "Notice is hereby given that the U.S. International Trade Commission has received a complaint entitled Certain Mammography Systems with Focal Spot Compensation Technology and Components Thereof, Including X-Ray Tubes, DN 3951; the Commission is soliciting comments on any public interest issues raised by the complaint or complainant's filing pursuant to the Commission's Rules of Practice and Procedure.",
+      "action": "Notice.",
+      "agencies": [
+        {
+          "raw_name": "INTERNATIONAL TRADE COMMISSION",
+          "name": "International Trade Commission",
+          "id": 262,
+          "url": "https://www.federalregister.gov/agencies/international-trade-commission",
+          "json_url": "https://www.federalregister.gov/api/v1/agencies/262",
+          "parent_id": null,
+          "slug": "international-trade-commission"
+        },
+        {
+          "raw_name": "FALLBACK AGENCY",
+          "name": null,
+          "id": null,
+          "url": null,
+          "json_url": null,
+          "parent_id": null,
+          "slug": null
+        }
+      ],
+      "docket_ids": [],
+      "regulation_id_numbers": [],
+      "citation": "91 FR 75346",
+      "start_page": 75346,
+      "end_page": 75347,
+      "page_length": 2,
+      "effective_on": null,
+      "comments_close_on": null,
+      "html_url": "https://www.federalregister.gov/documents/2026/11/20/2026-23619/notice-of-receipt-of-complaint-solicitation-of-comments-relating-to-the-public-interest",
+      "pdf_url": "https://www.govinfo.gov/content/pkg/FR-2026-11-20/pdf/2026-23619.pdf"
+    },
+    {
+      "document_number": "2026-23620",
+      "publication_date": "2026-11-20",
+      "type": "Notice",
+      "title": "Privacy Act of 1974; System of Records",
+      "abstract": "GO.gov, which is developed by the General Service Administration (GSA), is a fully modernized, cloud-based travel and expense management platform tailored to meet the evolving needs of federal civilian agencies and their travelers. FMCS employees and contractors use Go.gov to plan, authorize, arrange, process and mange official FMCS travel; to maintain records on individual who are current FMCS employees on travel and individuals being provided travel by the Government; to obtain travel authorizations; to prepare and submit local travel vouchers; to generate travel expense reports; and to enable travel agents who are under contract to the Federal government to issue and account for travel provided by individuals.",
+      "action": "Notice of a new system of records.",
+      "agencies": [
+        {
+          "raw_name": "FEDERAL MEDIATION AND CONCILIATION SERVICE",
+          "name": "Federal Mediation and Conciliation Service",
+          "id": 179,
+          "url": "https://www.federalregister.gov/agencies/federal-mediation-and-conciliation-service",
+          "json_url": "https://www.federalregister.gov/api/v1/agencies/179",
+          "parent_id": null,
+          "slug": "federal-mediation-and-conciliation-service"
+        }
+      ],
+      "docket_ids": [],
+      "regulation_id_numbers": [],
+      "citation": "91 FR 75327",
+      "start_page": 75327,
+      "end_page": 75329,
+      "page_length": 3,
+      "effective_on": "2026-12-21",
+      "comments_close_on": null,
+      "html_url": "https://www.federalregister.gov/documents/2026/11/20/2026-23620/privacy-act-of-1974-system-of-records",
+      "pdf_url": "https://www.govinfo.gov/content/pkg/FR-2026-11-20/pdf/2026-23620.pdf"
+    },
+    {
+      "document_number": "2026-23621",
+      "publication_date": "2026-11-20",
+      "type": "Notice",
+      "title": "Center For Scientific Review; Notice of Closed Meetings",
+      "abstract": null,
+      "action": null,
+      "agencies": [
+        {
+          "raw_name": "DEPARTMENT OF HEALTH AND HUMAN SERVICES",
+          "name": "Health and Human Services Department",
+          "id": 221,
+          "url": "https://www.federalregister.gov/agencies/health-and-human-services-department",
+          "json_url": "https://www.federalregister.gov/api/v1/agencies/221",
+          "parent_id": null,
+          "slug": "health-and-human-services-department"
+        },
+        {
+          "raw_name": "National Institutes of Health",
+          "name": "National Institutes of Health",
+          "id": 353,
+          "url": "https://www.federalregister.gov/agencies/national-institutes-of-health",
+          "json_url": "https://www.federalregister.gov/api/v1/agencies/353",
+          "parent_id": 221,
+          "slug": null
+        }
+      ],
+      "docket_ids": [],
+      "regulation_id_numbers": [],
+      "citation": "91 FR 75336",
+      "start_page": 75336,
+      "end_page": 75336,
+      "page_length": 1,
+      "effective_on": null,
+      "comments_close_on": null,
+      "html_url": "https://www.federalregister.gov/documents/2026/11/20/2026-23621/center-for-scientific-review-notice-of-closed-meetings",
+      "pdf_url": "https://www.govinfo.gov/content/pkg/FR-2026-11-20/pdf/2026-23621.pdf"
+    }
+  ]
+}

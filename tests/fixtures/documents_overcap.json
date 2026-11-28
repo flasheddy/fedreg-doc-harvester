@@ -1,0 +1,11 @@
+{
+  "description": "Documents published from 01/01/2019 to 11/28/2026",
+  "count": 10001,
+  "total_pages": 10001,
+  "next_page_url": "https://www.federalregister.gov/api/v1/documents?conditions%5Bpublication_date%5D%5Bgte%5D=2019-01-01&conditions%5Bpublication_date%5D%5Blte%5D=2026-11-28&fields%5B%5D=document_number&format=json&order=oldest&page=2&per_page=1&search_after_cursor=WzE1NDYzODcyMDAwMDAsIjIwMTgtMjc5MTUiXQ",
+  "results": [
+    {
+      "document_number": "2018-27915"
+    }
+  ]
+}
