@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import NoReturn
 
 from fedreg_doc_harvester import package_version
 from fedreg_doc_harvester.api import ApiError, DiscoverOptions, DiscoverStats, discover
@@ -161,7 +161,7 @@ class _RunRecord:
     run_id: int
     exit_code: int | None = None
 
-    def finish(self, exit_code: int, stats: Mapping[str, Any] | None = None) -> None:
+    def finish(self, exit_code: int, stats: Mapping[str, object] | None = None) -> None:
         if self.exit_code is not None:
             return
         self.exit_code = exit_code
@@ -172,8 +172,8 @@ class _RunRecord:
 def _log_run(
     ledger: Ledger,
     command: str,
-    params: Mapping[str, Any],
-) -> Generator[_RunRecord, None, None]:
+    params: Mapping[str, object],
+) -> Generator[_RunRecord]:
     record = _RunRecord(ledger=ledger, run_id=ledger.start_run(command, params))
     completed = False
     try:
@@ -196,6 +196,7 @@ def _log_run(
 def _execute_discover(
     args: argparse.Namespace,
     ledger: Ledger,
+    *,
     since: date,
     until: date,
     per_page: int,
@@ -210,7 +211,7 @@ def _execute_discover(
         per_page=per_page,
         max_pages=max_pages,
     )
-    params: dict[str, Any] = {
+    params: dict[str, object] = {
         "since": since.isoformat(),
         "until": until.isoformat(),
         "agencies": list(args.agency),
@@ -226,6 +227,11 @@ def _execute_discover(
         _make_http_client(float(args.min_interval)) as http,
     ):
         stats: DiscoverStats = discover(ledger, http, options)
+        print(
+            f"discover: pages={stats.pages} new={stats.new} "
+            f"changed={stats.changed} unchanged={stats.unchanged}",
+            file=sys.stderr,
+        )
         run.finish(stats.exit_code, asdict(stats))
         return stats.exit_code
 
@@ -243,12 +249,26 @@ def _run_discover(args: argparse.Namespace) -> int:
             )
         with Ledger(ledger_path) as ledger:
             since, until = _resolve_discover_window(args, lookback_days, ledger)
-            return _execute_discover(args, ledger, since, until, per_page, max_pages)
+            return _execute_discover(
+                args,
+                ledger,
+                since=since,
+                until=until,
+                per_page=per_page,
+                max_pages=max_pages,
+            )
 
     since, until = _resolve_discover_window(args, lookback_days, None)
     out_dir.mkdir(parents=True, exist_ok=True)
     with Ledger(ledger_path) as ledger:
-        return _execute_discover(args, ledger, since, until, per_page, max_pages)
+        return _execute_discover(
+            args,
+            ledger,
+            since=since,
+            until=until,
+            per_page=per_page,
+            max_pages=max_pages,
+        )
 
 
 def _run_fetch(args: argparse.Namespace) -> int:
@@ -265,7 +285,7 @@ def _run_fetch(args: argparse.Namespace) -> int:
         raise CommandError(EXIT_EX_USAGE, f"ledger not found: {ledger_path}")
 
     resolved_limit = None if limit is None else int(limit)
-    params: dict[str, Any] = {
+    params: dict[str, object] = {
         "limit": resolved_limit,
         "max_attempts": max_attempts,
         "min_interval": float(args.min_interval),
@@ -283,6 +303,13 @@ def _run_fetch(args: argparse.Namespace) -> int:
                 limit=resolved_limit,
                 max_attempts=max_attempts,
             ),
+        )
+        for warning in stats.warnings:
+            print(warning, file=sys.stderr)
+        print(
+            f"fetch: attempted={stats.attempted} done={stats.done} "
+            f"failed={stats.failed} skipped_no_pdf={stats.skipped_no_pdf}",
+            file=sys.stderr,
         )
         run.finish(stats.exit_code, asdict(stats))
         return stats.exit_code
@@ -317,9 +344,13 @@ def _execute_command(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse arguments, dispatch a command, and map failures to exit codes."""
+    raw_args = list(sys.argv[1:] if argv is None else argv)
     parser = _build_parser()
+    if not raw_args:
+        parser.print_help()
+        return EXIT_SUCCESS
     try:
-        args = parser.parse_args(list(argv) if argv is not None else None)
+        args = parser.parse_args(raw_args)
     except SystemExit as exc:
         return int(exc.code) if isinstance(exc.code, int) else EXIT_EX_USAGE
 
@@ -331,7 +362,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ApiError as exc:
         print(str(exc), file=sys.stderr)
         return exc.exit_code
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - top-level guard reports internal errors
         print(f"internal error: {type(exc).__name__}: {exc}", file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
         return 1

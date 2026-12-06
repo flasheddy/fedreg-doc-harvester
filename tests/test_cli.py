@@ -19,6 +19,7 @@ from fedreg_doc_harvester.exit_codes import (
     EXIT_EX_USAGE,
     EXIT_SCHEMA_ERROR,
     EXIT_SUCCESS,
+    EXIT_UNAVAILABLE,
 )
 from fedreg_doc_harvester.http import HttpClient
 from fedreg_doc_harvester.ledger import Ledger
@@ -29,9 +30,13 @@ def test_help_exits_success(capsys: pytest.CaptureFixture[str]) -> None:
     assert "usage:" in capsys.readouterr().out.lower()
 
 
-def test_no_args_exits_usage(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main([]) == EXIT_EX_USAGE
-    assert "usage:" in capsys.readouterr().err.lower()
+def test_no_args_prints_help_and_succeeds(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main([]) == EXIT_SUCCESS
+    assert "usage:" in capsys.readouterr().out.lower()
+
+
+def test_global_options_without_subcommand_exit_usage() -> None:
+    assert cli.main(["--out-dir", "out"]) == EXIT_EX_USAGE
 
 
 def test_invalid_option_exits_usage() -> None:
@@ -46,6 +51,17 @@ def test_version_exits_success(capsys: pytest.CaptureFixture[str]) -> None:
 def test_module_entrypoint_exits_success() -> None:
     result = subprocess.run(
         [sys.executable, "-m", "fedreg_doc_harvester", "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == EXIT_SUCCESS
+    assert "usage:" in result.stdout.lower()
+
+
+def test_module_entrypoint_without_args_prints_help() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "fedreg_doc_harvester"],
         capture_output=True,
         text=True,
         check=False,
@@ -75,7 +91,7 @@ def test_exit_codes_exports_exact_contract() -> None:
 def test_internal_error_guard_prints_prefix_and_returns_schema_error(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def explode(*args: Any, **kwargs: Any) -> int:
+    def explode(*_args: Any, **_kwargs: Any) -> int:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(cli, "_execute_command", explode)
@@ -155,6 +171,35 @@ def test_fetch_and_export_require_existing_ledger(tmp_path: Path) -> None:
     assert cli.main(["--out-dir", str(tmp_path / "out"), "export"]) == EXIT_EX_USAGE
 
 
+def test_fetch_renders_failure_warnings_and_summary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    with Ledger(out / "ledger.sqlite3") as ledger:
+        ledger.upsert_page([make_upsert(document_number="2026-00002")])
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, text="missing")
+
+    def fake_client(min_interval: float) -> HttpClient:
+        return HttpClient(
+            transport=httpx.MockTransport(handler),
+            min_interval=min_interval,
+            sleep=lambda _: None,
+        )
+
+    monkeypatch.setattr(cli, "_make_http_client", fake_client)
+
+    assert cli.main(["--out-dir", str(out), "fetch"]) == EXIT_UNAVAILABLE
+    stderr = capsys.readouterr().err
+    assert "fetch: failed 2026-00002" in stderr
+    assert "HTTP 404" in stderr
+    assert "fetch: attempted=1 done=0 failed=1 skipped_no_pdf=0" in stderr
+
+
 def test_lookback_derives_since_and_until_uses_utc(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -192,7 +237,11 @@ def test_lookback_derives_since_and_until_uses_utc(
     assert query["conditions[publication_date][lte]"] == "2026-11-28"
 
 
-def test_explicit_since_and_until_are_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_explicit_since_and_until_are_used(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     out = tmp_path / "out"
     requested: list[httpx.URL] = []
 
@@ -232,6 +281,7 @@ def test_explicit_since_and_until_are_used(tmp_path: Path, monkeypatch: pytest.M
     assert query["conditions[agencies][]"] == "sec"
     assert query["conditions[type][]"] == "RULE"
     assert query["conditions[term]"] == "test"
+    assert "discover: pages=1 new=1 changed=0 unchanged=0" in capsys.readouterr().err
 
 
 def test_runs_table_logs_command_start_and_finish(
