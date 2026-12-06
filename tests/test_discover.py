@@ -123,7 +123,7 @@ def test_pagination_follows_next_page_url(ledger: Ledger) -> None:
 
 
 def test_invalid_envelope_exits_schema_error(ledger: Ledger) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"count": 1})
 
     with pytest.raises(ApiError) as caught:
@@ -137,7 +137,7 @@ def test_empty_shape_without_results_is_accepted(ledger: Ledger) -> None:
     empty = load_fixture("documents_empty.json")
     assert "results" not in empty
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=empty)
 
     stats = discover(ledger, _http(handler), OPTIONS)
@@ -152,7 +152,7 @@ def test_non_object_next_page_url_is_schema_error(ledger: Ledger) -> None:
         next_page_url="https://evil.example/api/v1/documents.json",
     )
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=envelope)
 
     with pytest.raises(ApiError) as caught:
@@ -164,7 +164,7 @@ def test_non_object_next_page_url_is_schema_error(ledger: Ledger) -> None:
 def test_overcap_exits_usage_and_commits_nothing(ledger: Ledger) -> None:
     overcap = load_fixture("documents_overcap.json")
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=overcap)
 
     with pytest.raises(ApiError) as caught:
@@ -198,7 +198,7 @@ def test_pagination_cycle_exits_unavailable_and_keeps_prior_pages(ledger: Ledger
 
 @pytest.mark.parametrize("status", [400, 422])
 def test_api_400_and_422_exit_usage(ledger: Ledger, status: int) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(status, text="bad query")
 
     with pytest.raises(ApiError) as caught:
@@ -208,7 +208,7 @@ def test_api_400_and_422_exit_usage(ledger: Ledger, status: int) -> None:
 
 @pytest.mark.parametrize("status", [401, 403, 404, 418])
 def test_api_non_retryable_4xx_exit_unavailable(ledger: Ledger, status: int) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(status, text="no")
 
     with pytest.raises(ApiError) as caught:
@@ -219,7 +219,7 @@ def test_api_non_retryable_4xx_exit_unavailable(ledger: Ledger, status: int) -> 
 def test_api_5xx_exits_unavailable_after_retries(ledger: Ledger) -> None:
     attempts: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         attempts.append(1)
         return httpx.Response(503, text="down")
 
@@ -232,7 +232,7 @@ def test_api_5xx_exits_unavailable_after_retries(ledger: Ledger) -> None:
 def test_invalid_url_exits_unavailable(ledger: Ledger, monkeypatch: pytest.MonkeyPatch) -> None:
     client = _http(lambda _: httpx.Response(200, json={"count": 0}))
 
-    def invalid_get(url: str) -> httpx.Response:
+    def invalid_get(_url: str) -> httpx.Response:
         raise httpx.InvalidURL("bad URL")
 
     monkeypatch.setattr(client, "get", invalid_get)
@@ -243,7 +243,7 @@ def test_invalid_url_exits_unavailable(ledger: Ledger, monkeypatch: pytest.Monke
 
 
 def test_non_json_body_exits_unavailable(ledger: Ledger) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text="<html>not json</html>")
 
     with pytest.raises(ApiError) as caught:
@@ -256,7 +256,7 @@ def test_upsert_counts_new_changed_unchanged(ledger: Ledger) -> None:
     payload = record_payload()
     responses = [make_envelope([payload])] * 3
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=responses.pop(0))
 
     first = discover(ledger, _http(handler), OPTIONS)
@@ -332,7 +332,7 @@ def test_invalid_document_number_in_first_page_commits_nothing(
 ) -> None:
     payload = record_payload(document_number=document_number)
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=make_envelope([payload]))
 
     with pytest.raises(ApiError) as caught:
@@ -346,7 +346,7 @@ def test_null_agency_slug_is_preserved_in_alignment(ledger: Ledger) -> None:
     page1 = load_fixture("documents_page1.json")
     page1.pop("next_page_url", None)
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=page1)
 
     discover(ledger, _http(handler), OPTIONS)
@@ -370,7 +370,7 @@ def test_incremental_zero_new_documents_exits_success(ledger: Ledger) -> None:
 
     ledger.upsert_page([make_upsert(seed)])
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=make_envelope([payload]))
 
     stats = discover(ledger, _http(handler), OPTIONS)

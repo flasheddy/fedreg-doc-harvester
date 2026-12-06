@@ -54,7 +54,7 @@ def test_initialize_failure_closes_connection(
         connections.append(connection)
         return connection
 
-    def fail_initialize(self: Ledger) -> None:
+    def fail_initialize(_self: Ledger) -> None:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(ledger_module.sqlite3, "connect", tracking_connect)

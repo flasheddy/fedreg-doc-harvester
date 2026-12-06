@@ -3,7 +3,9 @@ name = "fedreg-doc-harvester"
 version = "0.1.0"
 description = "Standalone Federal Register document harvester with a resumable SQLite ledger."
 readme = "README.md"
-requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
 dependencies = [
     "httpx>=0.28.0",
     "pyarrow>=21.0.0",
@@ -22,7 +24,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
@@ -30,16 +32,52 @@ packages = ["src/fedreg_doc_harvester"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
-extend-exclude = ["proposal", "out"]
+target-version = "py313"
+extend-exclude = ["out"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+preview = true
+explicit-preview-rules = true
+select = [
+    "E",
+    "F",
+    "W",
+    "I",
+    "UP",
+    "B",
+    "BLE",
+    "C4",
+    "C90",
+    "DTZ",
+    "PERF",
+    "PIE",
+    "PLR0917",
+    "PLR1702",
+    "PT",
+    "PTH",
+    "SIM",
+    "RUF",
+]
+
+[tool.ruff.lint.pylint]
+max-nested-blocks = 4
+max-positional-args = 3
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
 
 [tool.basedpyright]
 typeCheckingMode = "strict"
-pythonVersion = "3.12"
+pythonVersion = "3.13"
+failOnWarnings = true
+enableTypeIgnoreComments = false
+reportUnusedParameter = "warning"
+reportUnreachable = "warning"
 include = ["src", "tests"]
+executionEnvironments = [
+    { root = "tests", extraPaths = ["src", "."], reportPrivateUsage = "none" },
+]
 
 [tool.pytest.ini_options]
+addopts = ["--strict-markers", "--strict-config"]
 testpaths = ["tests"]
