@@ -5,11 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 from urllib.parse import urlencode, urlparse
 
 from httpx import InvalidURL, Response
@@ -105,7 +104,7 @@ class Envelope(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     count: int = Field(ge=0)
-    results: list[dict[str, Any]] | None = None
+    results: list[dict[str, object]] | None = None
     next_page_url: str | None = None
 
     @model_validator(mode="after")
@@ -122,7 +121,7 @@ class Envelope(BaseModel):
         return self
 
 
-def _normalized_content(record: DocumentRecord) -> dict[str, Any]:
+def _normalized_content(record: DocumentRecord) -> dict[str, object]:
     def iso(value: date | None) -> str | None:
         return value.isoformat() if value is not None else None
 
@@ -177,7 +176,7 @@ class DocumentUpsert:
         cls,
         record: DocumentRecord,
         *,
-        raw: Mapping[str, Any] | None = None,
+        raw: Mapping[str, object] | None = None,
     ) -> DocumentUpsert:
         raw_value = dict(raw) if raw is not None else record.model_dump(mode="json")
         return cls(
@@ -261,6 +260,53 @@ def _raise_for_http(response: Response) -> None:
     raise ApiError(EXIT_UNAVAILABLE, f"API request failed with HTTP {status}")
 
 
+def _fetch_page(http: HttpClient, url: str, page_number: int) -> Envelope:
+    """Request one page, mapping transport, status, and envelope failures to ``ApiError``."""
+    try:
+        response = http.get(url)
+    except InvalidURL as exc:
+        raise ApiError(EXIT_UNAVAILABLE, f"invalid URL: {exc}") from exc
+    except HostNotAllowed as exc:
+        raise ApiError(EXIT_UNAVAILABLE, str(exc)) from exc
+    except TransportFailure as exc:
+        raise ApiError(EXIT_UNAVAILABLE, f"transport error: {exc}") from exc
+
+    _raise_for_http(response)
+
+    try:
+        raw_envelope = response.json()
+    except ValueError as exc:
+        raise ApiError(
+            EXIT_UNAVAILABLE,
+            f"API returned a non-JSON body for page {page_number}",
+        ) from exc
+
+    try:
+        return Envelope.model_validate(raw_envelope)
+    except ValidationError as exc:
+        raise ApiError(
+            EXIT_SCHEMA_ERROR,
+            _validation_message(page_number, exc),
+        ) from exc
+
+
+def _page_items(envelope: Envelope, page_number: int) -> list[DocumentUpsert]:
+    """Validate every record on a page into ledger-ready upserts."""
+    items: list[DocumentUpsert] = []
+    for raw_record in envelope.results or []:
+        try:
+            record = DocumentRecord.model_validate(raw_record)
+        except ValidationError as exc:
+            number_value = raw_record.get("document_number")
+            number = str(number_value) if number_value is not None else None
+            raise ApiError(
+                EXIT_SCHEMA_ERROR,
+                _validation_message(page_number, exc, number),
+            ) from exc
+        items.append(DocumentUpsert.from_record(record, raw=raw_record))
+    return items
+
+
 def discover(
     ledger: Ledger,
     http: HttpClient,
@@ -284,49 +330,11 @@ def discover(
             )
         requested.add(url)
 
-        try:
-            response = http.get(url)
-        except InvalidURL as exc:
-            raise ApiError(EXIT_UNAVAILABLE, f"invalid URL: {exc}") from exc
-        except HostNotAllowed as exc:
-            raise ApiError(EXIT_UNAVAILABLE, str(exc)) from exc
-        except TransportFailure as exc:
-            raise ApiError(EXIT_UNAVAILABLE, f"transport error: {exc}") from exc
-
-        _raise_for_http(response)
-
-        try:
-            raw_envelope = response.json()
-        except ValueError as exc:
-            raise ApiError(
-                EXIT_UNAVAILABLE,
-                f"API returned a non-JSON body for page {page_number}",
-            ) from exc
-
-        try:
-            envelope = Envelope.model_validate(raw_envelope)
-        except ValidationError as exc:
-            raise ApiError(
-                EXIT_SCHEMA_ERROR,
-                _validation_message(page_number, exc),
-            ) from exc
-
+        envelope = _fetch_page(http, url, page_number)
         if page_number == 1 and envelope.count > API_RESULT_CAP:
             raise ApiError(EXIT_EX_USAGE, _result_cap_message(options, envelope.count))
 
-        items: list[DocumentUpsert] = []
-        for raw_record in envelope.results or []:
-            try:
-                record = DocumentRecord.model_validate(raw_record)
-            except ValidationError as exc:
-                number_value = raw_record.get("document_number")
-                number = str(number_value) if number_value is not None else None
-                raise ApiError(
-                    EXIT_SCHEMA_ERROR,
-                    _validation_message(page_number, exc, number),
-                ) from exc
-            items.append(DocumentUpsert.from_record(record, raw=raw_record))
-
+        items = _page_items(envelope, page_number)
         page_new, page_changed, page_unchanged = ledger.upsert_page(items)
         pages += 1
         new += page_new
@@ -340,10 +348,6 @@ def discover(
         page_number += 1
 
     exit_code = EXIT_EMPTY_BATCH if initial_empty and total_records == 0 else EXIT_SUCCESS
-    print(
-        f"discover: pages={pages} new={new} changed={changed} unchanged={unchanged}",
-        file=sys.stderr,
-    )
     return DiscoverStats(
         pages=pages,
         new=new,
