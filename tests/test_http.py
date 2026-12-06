@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import httpx
 import pytest
 
+import fedreg_doc_harvester.http as http_module
 from fedreg_doc_harvester.http import (
     ALLOWED_HOSTS,
     HostNotAllowed,
@@ -37,7 +40,8 @@ class SleepRecorder:
             self.clock.advance(seconds)
 
 
-def test_user_agent_without_contact(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_user_agent_without_contact(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("FEDREG_CONTACT", raising=False)
     assert build_user_agent("1.2.3") == "fedreg-doc-harvester/1.2.3"
 
@@ -45,6 +49,59 @@ def test_user_agent_without_contact(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_user_agent_with_contact(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FEDREG_CONTACT", "ops@example.org")
     assert build_user_agent("1.2.3") == "fedreg-doc-harvester/1.2.3 (+ops@example.org)"
+
+
+def test_user_agent_reads_dotenv_contact(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("FEDREG_CONTACT", raising=False)
+    (tmp_path / ".env").write_text("FEDREG_CONTACT=ops@acme.test\n", encoding="utf-8")
+    assert build_user_agent("1.2.3") == "fedreg-doc-harvester/1.2.3 (+ops@acme.test)"
+
+
+def test_user_agent_process_env_wins_over_dotenv(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FEDREG_CONTACT", "ops@env.test")
+    (tmp_path / ".env").write_text("FEDREG_CONTACT=ops@dotenv.test\n", encoding="utf-8")
+    assert build_user_agent("1.2.3") == "fedreg-doc-harvester/1.2.3 (+ops@env.test)"
+
+
+def test_user_agent_empty_process_env_suppresses_dotenv(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FEDREG_CONTACT", "")
+    (tmp_path / ".env").write_text("FEDREG_CONTACT=ops@dotenv.test\n", encoding="utf-8")
+    assert build_user_agent("1.2.3") == "fedreg-doc-harvester/1.2.3"
+
+
+def test_user_agent_ignores_placeholder_dotenv(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("FEDREG_CONTACT", raising=False)
+    (tmp_path / ".env").write_text("FEDREG_CONTACT=you@example.com\n", encoding="utf-8")
+    assert build_user_agent("1.2.3") == "fedreg-doc-harvester/1.2.3"
+
+
+def test_user_agent_filters_injected_placeholder_dotenv(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FEDREG_CONTACT", raising=False)
+
+    def fake_load_dotenv(_path: Path) -> dict[str, str]:
+        return {"FEDREG_CONTACT": "you@example.com"}
+
+    monkeypatch.setattr(http_module, "load_dotenv", fake_load_dotenv)
+    assert build_user_agent("1.2.3") == "fedreg-doc-harvester/1.2.3"
+
+
+def test_user_agent_ignores_invalid_dotenv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("FEDREG_CONTACT", raising=False)
+    (tmp_path / ".env").write_text('FEDREG_CONTACT="unclosed\n', encoding="utf-8")
+    assert build_user_agent("1.2.3") == "fedreg-doc-harvester/1.2.3"
 
 
 def test_client_uses_user_agent_header(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -109,7 +166,7 @@ def test_retry_on_429_honors_retry_after() -> None:
     sleep = SleepRecorder(clock)
     attempts: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         attempts.append(1)
         if len(attempts) == 1:
             return httpx.Response(429, headers={"Retry-After": "7"})
@@ -133,7 +190,7 @@ def test_non_finite_retry_after_falls_back_to_backoff(retry_after: str) -> None:
     sleep = SleepRecorder()
     attempts: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         attempts.append(1)
         if len(attempts) == 1:
             return httpx.Response(503, headers={"Retry-After": retry_after})
@@ -155,7 +212,7 @@ def test_retry_on_5xx_honors_retry_after() -> None:
     sleep = SleepRecorder()
     attempts: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         attempts.append(1)
         if len(attempts) == 1:
             return httpx.Response(503, headers={"Retry-After": "11"})
@@ -178,7 +235,7 @@ def test_retry_on_5xx_uses_exponential_backoff() -> None:
     sleep = SleepRecorder(clock)
     attempts: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         attempts.append(1)
         return httpx.Response(503, text="nope")
 
@@ -198,7 +255,7 @@ def test_retry_on_5xx_uses_exponential_backoff() -> None:
 def test_no_retry_on_404() -> None:
     attempts: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         attempts.append(1)
         return httpx.Response(404, text="missing")
 
@@ -234,7 +291,7 @@ def test_transport_error_is_retried_then_raised() -> None:
 def test_disallowed_host_is_rejected_before_request() -> None:
     calls: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         calls.append(1)
         return httpx.Response(200, text="should not happen")
 
@@ -249,10 +306,28 @@ def test_disallowed_host_is_rejected_before_request() -> None:
     client.close()
 
 
+def test_embedded_credentials_are_rejected_before_request() -> None:
+    calls: list[int] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(200, text="should not happen")
+
+    client = HttpClient(
+        transport=httpx.MockTransport(handler),
+        min_interval=0,
+        sleep=lambda _: None,
+    )
+    with pytest.raises(HostNotAllowed):
+        client.get("https://user:pass@www.federalregister.gov/data")
+    assert calls == []
+    client.close()
+
+
 def test_disallowed_port_is_rejected_before_request() -> None:
     calls: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         calls.append(1)
         return httpx.Response(200, text="should not happen")
 
@@ -270,7 +345,7 @@ def test_disallowed_port_is_rejected_before_request() -> None:
 def test_explicit_https_port_443_is_allowed() -> None:
     calls: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         calls.append(1)
         return httpx.Response(200, text="ok")
 
@@ -288,7 +363,7 @@ def test_explicit_https_port_443_is_allowed() -> None:
 def test_invalid_url_is_a_transport_failure() -> None:
     calls: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         calls.append(1)
         return httpx.Response(200, text="should not happen")
 
@@ -299,6 +374,24 @@ def test_invalid_url_is_a_transport_failure() -> None:
     )
     with pytest.raises(TransportFailure, match="InvalidURL"):
         client.get("https://[::1")
+    assert calls == []
+    client.close()
+
+
+def test_invalid_port_text_is_a_transport_failure() -> None:
+    calls: list[int] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(200, text="should not happen")
+
+    client = HttpClient(
+        transport=httpx.MockTransport(handler),
+        min_interval=0,
+        sleep=lambda _: None,
+    )
+    with pytest.raises(TransportFailure, match="InvalidURL"):
+        client.get("https://www.federalregister.gov:bad/data")
     assert calls == []
     client.close()
 

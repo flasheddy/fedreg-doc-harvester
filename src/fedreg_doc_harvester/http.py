@@ -7,11 +7,18 @@ import os
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import urljoin
 
 import httpx
 
 from fedreg_doc_harvester import package_version
+from fedreg_doc_harvester.boundary import (
+    BoundaryError,
+    is_dotenv_example_placeholder,
+    load_dotenv,
+    validate_https_url,
+)
 
 ALLOWED_HOSTS = frozenset(
     {
@@ -45,11 +52,28 @@ class TransportFailure(Exception):
 def build_user_agent(version: str | None = None, contact: str | None = None) -> str:
     """Build the required User-Agent, optionally appending the contact."""
     resolved_version = version or package_version()
-    resolved_contact = contact if contact is not None else os.environ.get("FEDREG_CONTACT")
+    if contact is not None:
+        resolved_contact = contact or None
+    elif "FEDREG_CONTACT" in os.environ:
+        resolved_contact = os.environ["FEDREG_CONTACT"] or None
+    else:
+        resolved_contact = _dotenv_contact()
     agent = f"fedreg-doc-harvester/{resolved_version}"
     if resolved_contact:
         agent = f"{agent} (+{resolved_contact})"
     return agent
+
+
+def _dotenv_contact() -> str | None:
+    """Read the optional contact from ``.env`` without failing the command."""
+    try:
+        values = load_dotenv(Path(".env"))
+    except BoundaryError:
+        return None
+    value = values.get("FEDREG_CONTACT")
+    if not value or is_dotenv_example_placeholder(value):
+        return None
+    return value
 
 
 class RateLimiter:
@@ -115,7 +139,7 @@ class HttpClient:
         return self._request(url, stream=False)
 
     @contextmanager
-    def stream(self, url: str) -> Generator[httpx.Response, None, None]:
+    def stream(self, url: str) -> Generator[httpx.Response]:
         """Open a streamed response after the same policy checks as ``get``."""
         response = self._request(url, stream=True)
         try:
@@ -142,14 +166,19 @@ class HttpClient:
     def _check_host(url: str) -> None:
         try:
             parsed = httpx.URL(url)
+            port = parsed.port
         except httpx.InvalidURL as exc:
             raise TransportFailure(f"InvalidURL: {exc}") from exc
-        if (
-            parsed.scheme != "https"
-            or parsed.host not in ALLOWED_HOSTS
-            or parsed.port not in (None, 443)
-        ):
+        if port not in (None, 443):
             raise HostNotAllowed(parsed.host or str(parsed))
+        try:
+            validate_https_url(
+                str(parsed),
+                context="request",
+                allowed_hosts=ALLOWED_HOSTS,
+            )
+        except BoundaryError as exc:
+            raise HostNotAllowed(parsed.host or str(parsed)) from exc
 
     def _send_with_retries(self, url: str, *, stream: bool) -> httpx.Response:
         try:
