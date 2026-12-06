@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import sqlite3
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -43,6 +44,11 @@ class ChunkStream(httpx.SyncByteStream):
         yield from self.chunks
 
 
+class UnreadableStream(httpx.SyncByteStream):
+    def __iter__(self) -> Iterator[bytes]:
+        raise AssertionError("read a body whose Content-Length was rejected")
+
+
 def _http(handler: Handler, sleep: Any = None) -> HttpClient:
     return HttpClient(
         transport=httpx.MockTransport(handler),
@@ -71,12 +77,35 @@ def _file(ledger: Ledger, document_number: str) -> tuple[Any, ...]:
     return tuple(row)
 
 
+def test_fetch_documents_keeps_public_positional_signature() -> None:
+    """0.1.0 callers pass out_dir and options positionally."""
+    parameters = inspect.signature(fetch_documents).parameters
+    assert [(name, parameter.kind) for name, parameter in parameters.items()] == [
+        ("ledger", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+        ("http", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+        ("out_dir", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+        ("options", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+    ]
+
+
+def test_fetch_documents_accepts_positional_arguments(ledger: Ledger, tmp_path: Path) -> None:
+    _seed(ledger, "2026-00001")
+    expected = tiny_pdf()
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=expected)
+
+    stats = fetch_documents(ledger, _http(handler), tmp_path, _options())
+    assert (stats.attempted, stats.done, stats.failed) == (1, 1, 0)
+    assert _file(ledger, "2026-00001")[0] == "done"
+
+
 def test_happy_path_writes_content_addressed_blob(ledger: Ledger, tmp_path: Path) -> None:
     _seed(ledger, "2026-00001")
     expected = tiny_pdf()
     digest = hashlib.sha256(expected).hexdigest()
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             headers={"Content-Type": "application/pdf"},
@@ -103,7 +132,7 @@ def test_identical_bytes_are_deduped(ledger: Ledger, tmp_path: Path) -> None:
     _seed(ledger, "2026-00001", "2026-00002")
     expected = tiny_pdf()
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=expected)
 
     stats = fetch_documents(ledger, _http(handler), tmp_path, _options())
@@ -123,20 +152,21 @@ class InvalidPrefixStream(httpx.SyncByteStream):
 def test_non_pdf_magic_is_rejected_before_the_next_chunk(ledger: Ledger, tmp_path: Path) -> None:
     _seed(ledger, "2026-00001")
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, stream=InvalidPrefixStream())
 
     stats = fetch_documents(ledger, _http(handler), tmp_path, _options())
     assert (stats.done, stats.failed) == (0, 1)
     error = _file(ledger, "2026-00001")[5]
-    assert error is not None and "PDF" in error
+    assert error is not None
+    assert "PDF" in error
     assert not list((tmp_path / "files" / ".tmp").glob("*.part"))
 
 
 def test_non_pdf_body_fails_and_removes_part(ledger: Ledger, tmp_path: Path) -> None:
     _seed(ledger, "2026-00001")
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=b"<html>not a pdf</html>")
 
     stats = fetch_documents(ledger, _http(handler), tmp_path, _options())
@@ -144,7 +174,8 @@ def test_non_pdf_body_fails_and_removes_part(ledger: Ledger, tmp_path: Path) -> 
     status, _, _, _, attempts, error, http_status = _file(ledger, "2026-00001")
     assert status == "failed"
     assert attempts == 1
-    assert error is not None and "PDF" in error
+    assert error is not None
+    assert "PDF" in error
     assert http_status == 200
     assert not list((tmp_path / "files" / ".tmp").glob("*.part"))
     failures = ledger.conn.execute(
@@ -166,7 +197,7 @@ def test_invalid_pdf_url_is_a_per_document_failure(ledger: Ledger, tmp_path: Pat
     )
     calls: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         calls.append(1)
         return httpx.Response(200, content=tiny_pdf())
 
@@ -175,13 +206,14 @@ def test_invalid_pdf_url_is_a_per_document_failure(ledger: Ledger, tmp_path: Pat
     assert (stats.attempted, stats.done, stats.failed) == (1, 0, 1)
     assert stats.exit_code == EXIT_UNAVAILABLE
     error = _file(ledger, "2026-00001")[5]
-    assert error is not None and "InvalidURL" in error
+    assert error is not None
+    assert "InvalidURL" in error
 
 
 def test_oversized_content_length_fails_before_streaming(ledger: Ledger, tmp_path: Path) -> None:
     _seed(ledger, "2026-00001")
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             headers={"Content-Length": str(fetch_module.MAX_PDF_BYTES + 1)},
@@ -194,13 +226,37 @@ def test_oversized_content_length_fails_before_streaming(ledger: Ledger, tmp_pat
     assert not list((tmp_path / "files" / ".tmp").glob("*.part"))
 
 
+@pytest.mark.parametrize("declared", ["", "-1", "abc", "1_0", " 12 "])
+def test_malformed_content_length_fails_closed_before_streaming(
+    ledger: Ledger, tmp_path: Path, declared: str
+) -> None:
+    _seed(ledger, "2026-00001")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"Content-Length": declared},
+            stream=UnreadableStream(),
+        )
+
+    stats = fetch_documents(ledger, _http(handler), tmp_path, _options())
+    assert (stats.done, stats.failed) == (0, 1)
+    status, _, _, _, attempts, error, http_status = _file(ledger, "2026-00001")
+    assert status == "failed"
+    assert attempts == 1
+    assert error is not None
+    assert "Content-Length" in error
+    assert http_status == 200
+    assert not list((tmp_path / "files" / ".tmp").glob("*.part"))
+
+
 def test_oversized_stream_fails_when_length_header_absent(
     ledger: Ledger, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(ledger, "2026-00001")
     monkeypatch.setattr(fetch_module, "MAX_PDF_BYTES", 10)
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             stream=ChunkStream([b"%PDF-1.4\n", b"0123456789"]),
@@ -211,8 +267,8 @@ def test_oversized_stream_fails_when_length_header_absent(
     assert not list((tmp_path / "files" / ".tmp").glob("*.part"))
 
 
-def test_one_404_among_successes_logs_failure_and_returns_success(
-    ledger: Ledger, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_one_404_among_successes_returns_failure_warning_and_succeeds(
+    ledger: Ledger, tmp_path: Path
 ) -> None:
     _seed(ledger, "2026-00001", "2026-00002")
     expected = tiny_pdf()
@@ -227,9 +283,9 @@ def test_one_404_among_successes_logs_failure_and_returns_success(
     assert stats.exit_code == EXIT_SUCCESS
     assert _file(ledger, "2026-00002")[0] == "failed"
     assert _file(ledger, "2026-00002")[6] == 404
-    stderr = capsys.readouterr().err
-    assert "fetch: failed 2026-00002" in stderr
-    assert "404" in stderr
+    assert len(stats.warnings) == 1
+    assert "fetch: failed 2026-00002" in stats.warnings[0]
+    assert "404" in stats.warnings[0]
 
 
 def test_four_http_tries_increment_attempts_once(ledger: Ledger, tmp_path: Path) -> None:
@@ -237,7 +293,7 @@ def test_four_http_tries_increment_attempts_once(ledger: Ledger, tmp_path: Path)
     attempts: list[int] = []
     sleep = RecordingSleep()
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         attempts.append(1)
         return httpx.Response(500, text="down")
 
@@ -266,7 +322,7 @@ def test_store_blob_failure_is_per_document_failure(
 
     monkeypatch.setattr(fetch_module, "_store_blob", flaky_store)  # pyright: ignore[reportPrivateUsage]
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=tiny_pdf())
 
     first = fetch_documents(ledger, _http(handler), tmp_path, _options())
@@ -296,7 +352,7 @@ def test_mark_done_failure_leaves_blob_for_next_run_dedupe(
 
     monkeypatch.setattr(ledger, "mark_done", flaky_mark_done)
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=expected)
 
     first = fetch_documents(ledger, _http(handler), tmp_path, _options())
@@ -319,7 +375,7 @@ def test_kill_mid_stream_leaves_part_then_next_run_resumes(ledger: Ledger, tmp_p
     expected = tiny_pdf()
     calls: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         calls.append(1)
         if len(calls) == 1:
             return httpx.Response(200, stream=ExplodingStream())
@@ -344,7 +400,12 @@ def test_stale_part_files_are_deleted_at_startup(ledger: Ledger, tmp_path: Path)
     stale = tmp / "leftover.pdf.part"
     stale.write_bytes(b"%PDF-partial")
 
-    stats = fetch_documents(ledger, _http(lambda _: httpx.Response(500)), tmp_path, _options())
+    stats = fetch_documents(
+        ledger,
+        _http(lambda _: httpx.Response(500)),
+        tmp_path,
+        _options(),
+    )
     assert stats.attempted == 0
     assert not stale.exists()
 
@@ -358,7 +419,10 @@ def test_max_attempts_skips_failed_rows(ledger: Ledger, tmp_path: Path) -> None:
     ledger.conn.commit()
 
     stats = fetch_documents(
-        ledger, _http(lambda _: httpx.Response(500)), tmp_path, _options(max_attempts=3)
+        ledger,
+        _http(lambda _: httpx.Response(500)),
+        tmp_path,
+        _options(max_attempts=3),
     )
     assert (stats.attempted, stats.done, stats.failed) == (0, 0, 0)
     assert stats.exit_code == EXIT_SUCCESS
@@ -413,7 +477,7 @@ def test_invalid_document_number_fails_without_writing(ledger: Ledger, tmp_path:
 
     calls: list[int] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         calls.append(1)
         return httpx.Response(200, content=tiny_pdf())
 
@@ -429,7 +493,7 @@ def test_blob_shared_by_two_documents_survives_one_reset(ledger: Ledger, tmp_pat
     expected = tiny_pdf()
     digest = hashlib.sha256(expected).hexdigest()
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=expected)
 
     fetch_documents(ledger, _http(handler), tmp_path, _options())

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,6 +38,66 @@ class FetchStats:
     failed: int
     skipped_no_pdf: int
     exit_code: int
+    warnings: tuple[str, ...] = ()
+
+
+def _check_declared_length(response: httpx.Response) -> None:
+    """Reject an unusable advertised body size before streaming a single byte."""
+    content_length = response.headers.get("content-length")
+    if content_length is None:
+        return
+    if not content_length.isascii() or not content_length.isdigit():
+        raise _FetchFailure(
+            f"invalid Content-Length header: {content_length!r}",
+            response.status_code,
+        )
+    declared = int(content_length)
+    if declared > MAX_PDF_BYTES:
+        raise _FetchFailure(
+            f"body too large: {declared} bytes exceeds {MAX_PDF_BYTES}",
+            response.status_code,
+        )
+
+
+def _extend_prefix(prefix: bytes, chunk: bytes, status: int) -> bytes:
+    """Grow the leading-byte window and reject bodies that are not PDFs."""
+    if len(prefix) >= 5:
+        return prefix
+    grown = prefix + chunk[: 5 - len(prefix)]
+    if len(grown) >= 5 and not grown.startswith(b"%PDF-"):
+        raise _FetchFailure(NOT_PDF_ERROR, status)
+    return grown
+
+
+def _write_chunks(
+    response: httpx.Response,
+    part: Path,
+    status: int,
+) -> tuple[str, int]:
+    """Stream the body to ``part`` while hashing and enforcing the size cap."""
+    digest = hashlib.sha256()
+    total = 0
+    prefix = b""
+
+    with part.open("wb") as handle:
+        for chunk in response.iter_bytes():
+            if not chunk:
+                continue
+            total += len(chunk)
+            if total > MAX_PDF_BYTES:
+                raise _FetchFailure(
+                    f"body too large: more than {MAX_PDF_BYTES} bytes",
+                    status,
+                )
+            prefix = _extend_prefix(prefix, chunk, status)
+            digest.update(chunk)
+            handle.write(chunk)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+    if not prefix.startswith(b"%PDF-"):
+        raise _FetchFailure(NOT_PDF_ERROR, status)
+    return digest.hexdigest(), total
 
 
 def _stream_to_part(
@@ -46,9 +105,6 @@ def _stream_to_part(
     url: str,
     part: Path,
 ) -> tuple[str, int]:
-    digest = hashlib.sha256()
-    total = 0
-    prefix = b""
     part.parent.mkdir(parents=True, exist_ok=True)
 
     with http.stream(url) as response:
@@ -56,46 +112,15 @@ def _stream_to_part(
         if not 200 <= status < 300:
             raise _FetchFailure(f"HTTP {status}", status)
 
-        content_length = response.headers.get("content-length")
-        if content_length is not None:
-            try:
-                declared = int(content_length)
-            except ValueError:
-                declared = 0
-            if declared > MAX_PDF_BYTES:
-                raise _FetchFailure(
-                    f"body too large: {declared} bytes exceeds {MAX_PDF_BYTES}",
-                    status,
-                )
+        _check_declared_length(response)
 
         try:
-            with part.open("wb") as handle:
-                for chunk in response.iter_bytes():
-                    if not chunk:
-                        continue
-                    total += len(chunk)
-                    if total > MAX_PDF_BYTES:
-                        raise _FetchFailure(
-                            f"body too large: more than {MAX_PDF_BYTES} bytes",
-                            status,
-                        )
-                    if len(prefix) < 5:
-                        prefix += chunk[: 5 - len(prefix)]
-                    if len(prefix) >= 5 and not prefix.startswith(b"%PDF-"):
-                        raise _FetchFailure(NOT_PDF_ERROR, status)
-                    digest.update(chunk)
-                    handle.write(chunk)
-                handle.flush()
-                os.fsync(handle.fileno())
+            return _write_chunks(response, part, status)
         except httpx.TransportError as exc:
             raise _FetchFailure(
                 f"{type(exc).__name__}: {exc}",
                 status,
             ) from exc
-
-    if not prefix.startswith(b"%PDF-"):
-        raise _FetchFailure(NOT_PDF_ERROR, status)
-    return digest.hexdigest(), total
 
 
 def _store_blob(out_dir: Path, part: Path, sha256: str) -> Path:
@@ -104,7 +129,7 @@ def _store_blob(out_dir: Path, part: Path, sha256: str) -> Path:
     if destination.exists():
         part.unlink(missing_ok=True)
     else:
-        os.replace(part, destination)
+        part.replace(destination)
     return destination
 
 
@@ -116,7 +141,7 @@ def _record_failed_document(
     part: Path | None,
     error: str,
     http_status: int | None,
-) -> None:
+) -> str:
     if part is not None:
         part.unlink(missing_ok=True)
     ledger.record_failure(
@@ -125,13 +150,10 @@ def _record_failed_document(
         http_status=http_status,
         error=error,
     )
-    print(
-        f"fetch: failed {document_number} {url} {error}",
-        file=sys.stderr,
-    )
+    return f"fetch: failed {document_number} {url} {error}"
 
 
-def fetch_documents(
+def fetch_documents(  # noqa: PLR0917 - public 0.1.0 signature keeps positional compatibility
     ledger: Ledger,
     http: HttpClient,
     out_dir: Path,
@@ -152,6 +174,7 @@ def fetch_documents(
     attempted = 0
     done = 0
     failed = 0
+    warnings: list[str] = []
 
     for candidate in candidates:
         attempted += 1
@@ -172,24 +195,28 @@ def fetch_documents(
                 path=destination.relative_to(out_dir).as_posix(),
             )
         except _FetchFailure as exc:
-            _record_failed_document(
-                ledger,
-                document_number,
-                url,
-                part=part,
-                error=exc.error,
-                http_status=exc.http_status,
+            warnings.append(
+                _record_failed_document(
+                    ledger,
+                    document_number,
+                    url,
+                    part=part,
+                    error=exc.error,
+                    http_status=exc.http_status,
+                )
             )
             failed += 1
             continue
-        except Exception as exc:
-            _record_failed_document(
-                ledger,
-                document_number,
-                url,
-                part=part,
-                error=f"{type(exc).__name__}: {exc}",
-                http_status=None,
+        except Exception as exc:  # noqa: BLE001 - isolate per-document failures
+            warnings.append(
+                _record_failed_document(
+                    ledger,
+                    document_number,
+                    url,
+                    part=part,
+                    error=f"{type(exc).__name__}: {exc}",
+                    http_status=None,
+                )
             )
             failed += 1
             continue
@@ -197,14 +224,11 @@ def fetch_documents(
         done += 1
 
     exit_code = EXIT_UNAVAILABLE if attempted >= 1 and done == 0 else EXIT_SUCCESS
-    print(
-        f"fetch: attempted={attempted} done={done} failed={failed} skipped_no_pdf={skipped_no_pdf}",
-        file=sys.stderr,
-    )
     return FetchStats(
         attempted=attempted,
         done=done,
         failed=failed,
         skipped_no_pdf=skipped_no_pdf,
         exit_code=exit_code,
+        warnings=tuple(warnings),
     )
