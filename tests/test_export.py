@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -227,16 +228,61 @@ def test_base_exception_cleans_part_files(
 ) -> None:
     _seed(ledger)
 
-    def explode(*args: object, **kwargs: object) -> None:
+    def explode(*_args: object, **_kwargs: object) -> None:
         raise KeyboardInterrupt
 
     monkeypatch.setattr(export_module, "_write_parquet", explode)
     with pytest.raises(KeyboardInterrupt):
         export_documents(ledger, tmp_path, changed_only=False)
-    assert not (tmp_path / "documents.csv.part").exists()
-    assert not (tmp_path / "documents.parquet.part").exists()
+    assert not list(tmp_path.glob("*.part"))
     assert not (tmp_path / "documents.csv").exists()
     assert not (tmp_path / "documents.parquet").exists()
+
+
+def test_unique_part_names_never_repeat(tmp_path: Path) -> None:
+    names = {
+        export_module._unique_part(tmp_path, "documents", ".csv.part")  # pyright: ignore[reportPrivateUsage]
+        for _ in range(100)
+    }
+    assert len(names) == 100
+    assert all(name.parent == tmp_path for name in names)
+    assert all(name.name.endswith(".csv.part") for name in names)
+
+
+def test_export_writes_through_unique_temp_paths(
+    ledger: Ledger, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(ledger)
+    seen: list[Path] = []
+    original = export_module._write_csv  # pyright: ignore[reportPrivateUsage]
+
+    def spy(path: Path, rows: Sequence[export_module.ExportRow]) -> None:
+        seen.append(path)
+        assert path.parent == tmp_path
+        assert path.name.endswith(".csv.part")
+        original(path, rows)
+
+    monkeypatch.setattr(export_module, "_write_csv", spy)  # pyright: ignore[reportPrivateUsage]
+    export_documents(ledger, tmp_path, changed_only=False)
+    export_documents(ledger, tmp_path, changed_only=False)
+
+    assert len(seen) == 2
+    assert seen[0] != seen[1]
+    assert not list(tmp_path.glob("*.part"))
+    assert (tmp_path / "documents.csv").is_file()
+    assert (tmp_path / "documents.parquet").is_file()
+
+
+def test_export_does_not_reuse_a_preexisting_part_file(ledger: Ledger, tmp_path: Path) -> None:
+    _seed(ledger)
+    sentinel = tmp_path / "documents.csv.part"
+    sentinel.write_text("sentinel", encoding="utf-8")
+
+    export_documents(ledger, tmp_path, changed_only=False)
+
+    assert sentinel.read_text(encoding="utf-8") == "sentinel"
+    assert (tmp_path / "documents.csv").is_file()
+    assert (tmp_path / "documents.parquet").is_file()
 
 
 def test_empty_ledger_full_export_exits_empty_batch(ledger: Ledger, tmp_path: Path) -> None:

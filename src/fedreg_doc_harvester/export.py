@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
-import os
 import sqlite3
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -17,6 +18,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from fedreg_doc_harvester.api import DocumentRecord, canonical_json
+from fedreg_doc_harvester.boundary import atomic_write_bytes, atomic_write_text
 from fedreg_doc_harvester.exit_codes import EXIT_EMPTY_BATCH, EXIT_SUCCESS
 from fedreg_doc_harvester.ledger import Ledger
 
@@ -167,11 +169,12 @@ def _csv_value(value: Any) -> str:
 
 
 def _write_csv(path: Path, rows: Sequence[ExportRow]) -> None:
-    with path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle, lineterminator="\n")
-        writer.writerow(COLUMNS)
-        for row in rows:
-            writer.writerow([_csv_value(row.values[column]) for column in COLUMNS])
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(COLUMNS)
+    for row in rows:
+        writer.writerow([_csv_value(row.values[column]) for column in COLUMNS])
+    atomic_write_text(path, buffer.getvalue())
 
 
 def _write_parquet(path: Path, rows: Sequence[ExportRow]) -> None:
@@ -181,7 +184,14 @@ def _write_parquet(path: Path, rows: Sequence[ExportRow]) -> None:
     table = pa.Table.from_pydict(  # pyright: ignore[reportUnknownMemberType]
         data, schema=PARQUET_SCHEMA
     )
-    pq.write_table(table, path, compression="zstd")  # pyright: ignore[reportUnknownMemberType]
+    buffer = io.BytesIO()
+    pq.write_table(table, buffer, compression="zstd")  # pyright: ignore[reportUnknownMemberType]
+    atomic_write_bytes(path, buffer.getvalue())
+
+
+def _unique_part(out_dir: Path, stem: str, suffix: str) -> Path:
+    """Return a per-run temp path in ``out_dir`` so parallel exports cannot collide."""
+    return out_dir / f".{stem}.{uuid.uuid4().hex}{suffix}"
 
 
 def export_documents(
@@ -202,14 +212,14 @@ def export_documents(
     stem = "changes" if changed_only else "documents"
     csv_path = out_dir / f"{stem}.csv"
     parquet_path = out_dir / f"{stem}.parquet"
-    csv_part = out_dir / f"{stem}.csv.part"
-    parquet_part = out_dir / f"{stem}.parquet.part"
+    csv_part = _unique_part(out_dir, stem, ".csv.part")
+    parquet_part = _unique_part(out_dir, stem, ".parquet.part")
 
     try:
         _write_csv(csv_part, selected)
         _write_parquet(parquet_part, selected)
-        os.replace(csv_part, csv_path)
-        os.replace(parquet_part, parquet_path)
+        csv_part.replace(csv_path)
+        parquet_part.replace(parquet_path)
     except BaseException:
         csv_part.unlink(missing_ok=True)
         parquet_part.unlink(missing_ok=True)
